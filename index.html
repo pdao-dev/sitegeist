@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="브라우저 환경을 변화시키며 웹사이트의 반례와 최소 trigger를 찾는 differential fuzzing workbench"
+    />
+    <title>Sitegeist — Counterexample Workbench</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Sitegeist 홈">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>SITEGEIST</span>
+        </a>
+        <div class="topbar-meta">
+          <span>COUNTEREXAMPLE WORKBENCH</span>
+          <span class="system-ready">LOCAL WITNESS / READY</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="command-section" aria-labelledby="command-title">
+          <div class="command-heading">
+            <p class="kicker">NEW INVESTIGATION</p>
+            <h1 id="command-title">행동이 달라지는<br />최소 환경을 찾습니다.</h1>
+          </div>
+          <form id="investigation-form" class="command-form">
+            <label for="target-url">TARGET URL</label>
+            <div class="input-row">
+              <input
+                id="target-url"
+                name="url"
+                type="url"
+                inputmode="url"
+                autocomplete="url"
+                required
+                aria-describedby="url-help"
+                placeholder="http://localhost:4173/fixture"
+              />
+              <button id="start-button" type="submit">
+                <span>조사 시작</span>
+                <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+            <p id="url-help">
+              개발 모드에서는 내장 fixture와 localhost를 허용합니다. 그 외 사설
+              네트워크 목적지는 차단됩니다.
+            </p>
+            <p id="form-error" class="form-error" role="alert"></p>
+          </form>
+        </section>
+
+        <section id="status-strip" class="status-strip" aria-live="polite">
+          <div>
+            <span class="status-dot idle"></span>
+            <span id="current-status">대기 중</span>
+          </div>
+          <div class="progress-copy">
+            <span id="experiment-count">0 / 32 EXPERIMENTS</span>
+            <span id="behavior-count">0 BEHAVIORS</span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <span id="progress-value"></span>
+          </div>
+        </section>
+
+        <div class="workspace">
+          <section class="timeline-panel" aria-labelledby="timeline-title">
+            <div class="section-heading">
+              <div>
+                <p class="kicker">SEQUENTIAL PROBES</p>
+                <h2 id="timeline-title">실험 타임라인</h2>
+              </div>
+              <p>baseline에서 시작해 단일 변수, 조합, 최소화 순으로 진행합니다.</p>
+            </div>
+            <div id="timeline" class="timeline">
+              <div class="empty-state">
+                <span>01</span>
+                <p>URL을 입력하면 각 환경 선택 이유와 관측 결과가 여기에 쌓입니다.</p>
+              </div>
+            </div>
+            <div id="decision-log" class="decision-log"></div>
+          </section>
+
+          <aside class="evidence-panel" aria-labelledby="trigger-title">
+            <section class="trigger-section">
+              <p class="kicker">REDUCED WITNESS</p>
+              <h2 id="trigger-title">Minimal trigger</h2>
+              <div id="minimal-trigger" class="trigger-content">
+                <p class="quiet">반례가 발견되면 조건을 하나씩 제거합니다.</p>
+              </div>
+            </section>
+
+            <section class="behavior-section" aria-labelledby="behavior-title">
+              <div class="section-heading compact">
+                <div>
+                  <p class="kicker">DISTINCT OUTPUTS</p>
+                  <h2 id="behavior-title">Behaviors</h2>
+                </div>
+              </div>
+              <div id="behaviors" class="behavior-list">
+                <p class="quiet">아직 관측된 behavior가 없습니다.</p>
+              </div>
+            </section>
+          </aside>
+        </div>
+
+        <section class="comparison-panel" aria-labelledby="comparison-title">
+          <div class="section-heading">
+            <div>
+              <p class="kicker">VISUAL EVIDENCE</p>
+              <h2 id="comparison-title">Baseline / Counterexample</h2>
+            </div>
+            <p>이미지는 판정에 사용하지 않고 사람이 증거를 확인하는 용도입니다.</p>
+          </div>
+          <div id="comparison" class="comparison-grid">
+            <div class="empty-state wide">
+              <span>02</span>
+              <p>baseline과 최초 counterexample의 스크린샷이 나란히 표시됩니다.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>SITEGEIST / LOCAL DIFFERENTIAL FUZZER</span>
+        <span>NO EXTERNAL DATABASE · PLAYWRIGHT CHROMIUM</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,424 @@
+import "./styles.css";
+
+import type {
+  BrowserEnvironment,
+  ExperimentRecord,
+  Investigation,
+  InvestigationStatus,
+  TimelineEvent,
+} from "../shared/types.js";
+
+const form = required<HTMLFormElement>("#investigation-form");
+const urlInput = required<HTMLInputElement>("#target-url");
+const startButton = required<HTMLButtonElement>("#start-button");
+const formError = required<HTMLElement>("#form-error");
+const currentStatus = required<HTMLElement>("#current-status");
+const statusDot = required<HTMLElement>(".status-dot");
+const experimentCount = required<HTMLElement>("#experiment-count");
+const behaviorCount = required<HTMLElement>("#behavior-count");
+const progressValue = required<HTMLElement>("#progress-value");
+const timeline = required<HTMLElement>("#timeline");
+const decisionLog = required<HTMLElement>("#decision-log");
+const minimalTrigger = required<HTMLElement>("#minimal-trigger");
+const behaviors = required<HTMLElement>("#behaviors");
+const comparison = required<HTMLElement>("#comparison");
+
+let activeInvestigation: Investigation | undefined;
+let pollingGeneration = 0;
+let renderedExperimentIds = new Set<string>();
+
+function required<T extends Element>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  if (!element) {
+    throw new Error(`필수 UI 요소를 찾을 수 없습니다: ${selector}`);
+  }
+  return element;
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const result = document.createElement(tag);
+  if (className) {
+    result.className = className;
+  }
+  if (text !== undefined) {
+    result.textContent = text;
+  }
+  return result;
+}
+
+function statusLabel(status: InvestigationStatus): string {
+  const labels: Record<InvestigationStatus, string> = {
+    queued: "실행 대기",
+    running: "환경 탐색 중",
+    completed: "조사 완료",
+    failed: "조사 실패",
+  };
+  return labels[status];
+}
+
+function phaseLabel(phase: ExperimentRecord["phase"]): string {
+  return {
+    baseline: "BASELINE",
+    search: "SEARCH",
+    minimize: "MINIMIZE",
+  }[phase];
+}
+
+function experimentStatusLabel(status: ExperimentRecord["status"]): string {
+  return {
+    running: "실행 중",
+    completed: "완료",
+    failed: "실패",
+  }[status];
+}
+
+function environmentEntries(
+  environment: BrowserEnvironment,
+): [string, string][] {
+  return [
+    ["region", environment.region],
+    ["device", environment.device],
+    ["referrer", environment.referrer],
+    ["adblock", environment.adblock ? "on" : "off"],
+    ["locale", environment.locale],
+  ];
+}
+
+function formatDuration(durationMs: number): string {
+  return durationMs >= 1_000
+    ? `${(durationMs / 1_000).toFixed(1)}s`
+    : `${durationMs}ms`;
+}
+
+function createEnvironment(environment: BrowserEnvironment): HTMLElement {
+  const container = element("dl", "environment");
+  for (const [key, value] of environmentEntries(environment)) {
+    const pair = element("div", "environment-pair");
+    pair.append(element("dt", undefined, key), element("dd", undefined, value));
+    container.append(pair);
+  }
+  return container;
+}
+
+function createExperiment(record: ExperimentRecord, isNew: boolean): HTMLElement {
+  const item = element(
+    "article",
+    `experiment ${record.status}${isNew ? " is-new" : ""}`,
+  );
+  const heading = element("div", "experiment-heading");
+  const identity = element("div", "experiment-identity");
+  identity.append(
+    element("span", "sequence", String(record.sequence).padStart(2, "0")),
+    element("span", `phase ${record.phase}`, phaseLabel(record.phase)),
+  );
+  const status = element(
+    "span",
+    `experiment-status ${record.status}`,
+    experimentStatusLabel(record.status),
+  );
+  heading.append(identity, status);
+
+  const reason = element("p", "experiment-reason", record.reason);
+  item.append(heading, reason, createEnvironment(record.environment));
+
+  if (record.observation) {
+    const result = element("div", "experiment-result");
+    const primary = element("div");
+    primary.append(
+      element("span", "result-label", "FINAL"),
+      element("span", "result-value", record.observation.finalUrl),
+    );
+    const secondary = element("div", "result-secondary");
+    secondary.append(
+      element(
+        "span",
+        undefined,
+        `${record.observation.statusCode ?? "—"} · ${formatDuration(record.observation.durationMs)}`,
+      ),
+      element(
+        "span",
+        "fingerprint",
+        record.fingerprint ? record.fingerprint.slice(0, 10) : "NO FINGERPRINT",
+      ),
+    );
+    result.append(primary, secondary);
+    item.append(result);
+  }
+
+  if (record.error) {
+    item.append(element("p", "experiment-error", record.error));
+  }
+
+  return item;
+}
+
+function renderTimeline(investigation: Investigation): void {
+  const nextKnownIds = new Set(investigation.experiments.map(({ id }) => id));
+  const nodes = investigation.experiments.map((record) =>
+    createExperiment(record, !renderedExperimentIds.has(record.id)),
+  );
+  timeline.replaceChildren(...nodes);
+  renderedExperimentIds = nextKnownIds;
+
+  const meaningfulKinds = new Set<TimelineEvent["kind"]>([
+    "counterexample-found",
+    "condition-kept",
+    "condition-removed",
+    "limit-reached",
+    "investigation-completed",
+    "investigation-failed",
+  ]);
+  const decisions = investigation.timeline.filter((event) =>
+    meaningfulKinds.has(event.kind),
+  );
+  if (decisions.length === 0) {
+    decisionLog.replaceChildren();
+    return;
+  }
+
+  const title = element("p", "decision-title", "DECISION LOG");
+  const list = element("ol");
+  for (const event of decisions) {
+    const item = element("li", event.kind);
+    item.append(
+      element("time", undefined, new Date(event.at).toLocaleTimeString("ko-KR")),
+      element("span", undefined, event.message),
+    );
+    list.append(item);
+  }
+  decisionLog.replaceChildren(title, list);
+}
+
+function renderTrigger(investigation: Investigation): void {
+  if (investigation.minimalTrigger) {
+    const intro = element(
+      "p",
+      "trigger-intro",
+      `${investigation.minimalTrigger.length}개의 필요조건으로 축소됨`,
+    );
+    const list = element("ol", "trigger-list");
+    for (const condition of investigation.minimalTrigger) {
+      const item = element("li");
+      item.append(
+        element("span", "trigger-key", condition.key),
+        element("span", "trigger-operator", "="),
+        element("strong", undefined, String(condition.value)),
+      );
+      list.append(item);
+    }
+    minimalTrigger.replaceChildren(intro, list);
+    return;
+  }
+
+  let message = "반례를 찾는 중입니다.";
+  if (investigation.status === "failed") {
+    message = investigation.error ?? "조사 중 오류가 발생했습니다.";
+  } else if (
+    investigation.status === "completed" &&
+    !investigation.counterexampleExperimentId
+  ) {
+    message = investigation.limitReached
+      ? "실험 한도 안에서 반례를 찾지 못했습니다."
+      : "실행한 후보에서 반례가 발견되지 않았습니다.";
+  } else if (investigation.counterexampleExperimentId) {
+    message = investigation.limitReached
+      ? "반례는 찾았지만 최소화 전에 실험 한도에 도달했습니다."
+      : "반례의 불필요한 조건을 제거하고 있습니다.";
+  }
+  minimalTrigger.replaceChildren(element("p", "quiet", message));
+}
+
+function renderBehaviors(investigation: Investigation): void {
+  if (investigation.behaviors.length === 0) {
+    behaviors.replaceChildren(
+      element("p", "quiet", "아직 관측된 behavior가 없습니다."),
+    );
+    return;
+  }
+
+  const nodes = investigation.behaviors.map((behavior, index) => {
+    const item = element("article", "behavior");
+    const heading = element("div", "behavior-heading");
+    heading.append(
+      element(
+        "span",
+        "behavior-index",
+        index === 0 ? "B0" : `Δ${index}`,
+      ),
+      element("code", undefined, behavior.fingerprint.slice(0, 10)),
+      element(
+        "span",
+        "behavior-count",
+        `${behavior.experimentIds.length}×`,
+      ),
+    );
+    item.append(
+      heading,
+      element("h3", undefined, behavior.title || "(제목 없음)"),
+      element("p", "behavior-url", behavior.finalUrl),
+      element(
+        "p",
+        "behavior-domains",
+        behavior.requestedDomains.length > 0
+          ? behavior.requestedDomains.join(" · ")
+          : "요청 domain 없음",
+      ),
+    );
+    return item;
+  });
+  behaviors.replaceChildren(...nodes);
+}
+
+function screenshotFigure(
+  label: string,
+  record: ExperimentRecord | undefined,
+): HTMLElement {
+  const figure = element("figure", "screenshot");
+  const caption = element("figcaption");
+  caption.append(
+    element("span", "screenshot-label", label),
+    element(
+      "span",
+      "screenshot-meta",
+      record?.observation
+        ? `${record.observation.environment.region} / ${record.observation.environment.device} / ${record.observation.environment.referrer}`
+        : "대기 중",
+    ),
+  );
+  figure.append(caption);
+
+  if (record?.observation?.screenshotPath) {
+    const image = element("img");
+    image.src = `${record.observation.screenshotPath}?v=${encodeURIComponent(record.completedAt ?? "")}`;
+    image.alt = `${label} 관측 스크린샷`;
+    image.loading = "lazy";
+    figure.append(image);
+  } else {
+    figure.append(
+      element(
+        "div",
+        "screenshot-placeholder",
+        label === "BASELINE" ? "baseline 관측 대기" : "counterexample 탐색 대기",
+      ),
+    );
+  }
+  return figure;
+}
+
+function renderComparison(investigation: Investigation): void {
+  const baseline = investigation.experiments.find(
+    ({ id }) => id === investigation.baselineExperimentId,
+  );
+  const counterexample = investigation.experiments.find(
+    ({ id }) => id === investigation.counterexampleExperimentId,
+  );
+  comparison.replaceChildren(
+    screenshotFigure("BASELINE", baseline),
+    screenshotFigure("COUNTEREXAMPLE", counterexample),
+  );
+}
+
+function renderInvestigation(investigation: Investigation): void {
+  activeInvestigation = investigation;
+  currentStatus.textContent = statusLabel(investigation.status);
+  statusDot.className = `status-dot ${investigation.status}`;
+  experimentCount.textContent = `${investigation.experiments.length} / ${investigation.totalCombinations} EXPERIMENTS`;
+  behaviorCount.textContent = `${investigation.behaviors.length} BEHAVIORS`;
+  progressValue.style.width = `${Math.min(
+    100,
+    (investigation.experiments.length / investigation.totalCombinations) * 100,
+  )}%`;
+  startButton.disabled =
+    investigation.status === "queued" || investigation.status === "running";
+  startButton.querySelector("span")!.textContent = startButton.disabled
+    ? "조사 중"
+    : "새 조사";
+
+  renderTimeline(investigation);
+  renderTrigger(investigation);
+  renderBehaviors(investigation);
+  renderComparison(investigation);
+}
+
+async function parseResponse<T>(response: Response): Promise<T> {
+  const body = (await response.json()) as T & { error?: string };
+  if (!response.ok) {
+    throw new Error(body.error ?? `요청 실패 (${response.status})`);
+  }
+  return body;
+}
+
+async function pollInvestigation(id: string, generation: number): Promise<void> {
+  if (generation !== pollingGeneration) {
+    return;
+  }
+  try {
+    const response = await fetch(`/api/investigations/${encodeURIComponent(id)}`);
+    const investigation = await parseResponse<Investigation>(response);
+    renderInvestigation(investigation);
+    if (
+      investigation.status === "queued" ||
+      investigation.status === "running"
+    ) {
+      window.setTimeout(() => {
+        void pollInvestigation(id, generation);
+      }, 650);
+    }
+  } catch (error) {
+    formError.textContent =
+      error instanceof Error ? error.message : "상태를 불러오지 못했습니다.";
+    startButton.disabled = false;
+  }
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void (async () => {
+    formError.textContent = "";
+    startButton.disabled = true;
+    startButton.querySelector("span")!.textContent = "시작 중";
+    renderedExperimentIds = new Set();
+    pollingGeneration += 1;
+    const generation = pollingGeneration;
+
+    try {
+      const response = await fetch("/api/investigations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: urlInput.value }),
+      });
+      const investigation = await parseResponse<Investigation>(response);
+      renderInvestigation(investigation);
+      await pollInvestigation(investigation.id, generation);
+    } catch (error) {
+      formError.textContent =
+        error instanceof Error ? error.message : "조사를 시작하지 못했습니다.";
+      startButton.disabled = false;
+      startButton.querySelector("span")!.textContent = "조사 시작";
+    }
+  })();
+});
+
+void (async () => {
+  try {
+    const response = await fetch("/api/config");
+    const config = await parseResponse<{ fixtureUrl: string }>(response);
+    if (!urlInput.value) {
+      urlInput.value = config.fixtureUrl;
+    }
+  } catch {
+    urlInput.value = `${window.location.origin}/fixture`;
+  }
+})();
+
+window.addEventListener("beforeunload", () => {
+  pollingGeneration += 1;
+});
+
+if (activeInvestigation) {
+  renderInvestigation(activeInvestigation);
+}
