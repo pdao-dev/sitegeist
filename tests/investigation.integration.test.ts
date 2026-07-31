@@ -63,6 +63,22 @@ describe("full fixture investigation", () => {
     expect(result.experiments).toHaveLength(12);
     expect(result.experiments.length).toBeLessThan(result.totalCombinations);
     expect(result.behaviors).toHaveLength(2);
+    expect(result.behaviorDiff?.changes.map(({ field }) => field)).toEqual([
+      "finalUrl",
+      "visibleText",
+      "redirects",
+      "requestedDomains",
+    ]);
+    expect(
+      result.behaviorDiff?.changes.find(
+        ({ field }) => field === "requestedDomains",
+      ),
+    ).toEqual({
+      kind: "set",
+      field: "requestedDomains",
+      added: ["ads.localhost"],
+      removed: [],
+    });
     expect(result.minimalTrigger).toEqual([
       { key: "region", value: "KR" },
       { key: "device", value: "mobile" },

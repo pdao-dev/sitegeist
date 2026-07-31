@@ -20,6 +20,36 @@ export type Observation = {
   error?: string;
 };
 
+export type BehaviorDiffChange =
+  | {
+      kind: "value";
+      field: "finalUrl" | "visibleText";
+      baseline: string;
+      counterexample: string;
+    }
+  | {
+      kind: "value";
+      field: "statusCode";
+      baseline: number | null;
+      counterexample: number | null;
+    }
+  | {
+      kind: "sequence";
+      field: "redirects";
+      baseline: string[];
+      counterexample: string[];
+    }
+  | {
+      kind: "set";
+      field: "requestedDomains";
+      added: string[];
+      removed: string[];
+    };
+
+export type BehaviorDiff = {
+  changes: BehaviorDiffChange[];
+};
+
 export type ExperimentPhase = "baseline" | "search" | "minimize";
 export type ExperimentStatus = "running" | "completed" | "failed";
 export type InvestigationStatus =
@@ -91,6 +121,7 @@ export type Investigation = {
   behaviors: BehaviorRecord[];
   baselineExperimentId?: string;
   counterexampleExperimentId?: string;
+  behaviorDiff?: BehaviorDiff;
   minimalTrigger?: TriggerCondition[];
   limitReached: boolean;
   error?: string;
