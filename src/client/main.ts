@@ -1,6 +1,7 @@
 import "./styles.css";
 
 import type {
+  BehaviorDiffChange,
   BrowserEnvironment,
   ExperimentRecord,
   Investigation,
@@ -21,6 +22,7 @@ const timeline = required<HTMLElement>("#timeline");
 const decisionLog = required<HTMLElement>("#decision-log");
 const minimalTrigger = required<HTMLElement>("#minimal-trigger");
 const behaviors = required<HTMLElement>("#behaviors");
+const behaviorDiff = required<HTMLElement>("#behavior-diff");
 const comparison = required<HTMLElement>("#comparison");
 
 let activeInvestigation: Investigation | undefined;
@@ -273,6 +275,175 @@ function renderBehaviors(investigation: Investigation): void {
   behaviors.replaceChildren(...nodes);
 }
 
+function behaviorFieldLabel(field: BehaviorDiffChange["field"]): string {
+  const labels: Record<BehaviorDiffChange["field"], string> = {
+    finalUrl: "FINAL URL",
+    statusCode: "STATUS CODE",
+    visibleText: "VISIBLE TEXT",
+    redirects: "REDIRECT SEQUENCE",
+    requestedDomains: "REQUESTED DOMAINS",
+  };
+  return labels[field];
+}
+
+function previewText(value: string, maximumLength = 160): string {
+  const characters = Array.from(value);
+  if (characters.length <= maximumLength) {
+    return value;
+  }
+  return `${characters.slice(0, maximumLength).join("")}…`;
+}
+
+function displayValue(value: string | number | null): string {
+  return value === null ? "—" : String(value);
+}
+
+function diffValue(
+  label: string,
+  value: string | number | null,
+  preview = false,
+): HTMLElement {
+  const container = element("div", "diff-value");
+  const displayed =
+    preview && typeof value === "string"
+      ? previewText(value)
+      : displayValue(value);
+  container.append(
+    element("dt", undefined, label),
+    element("dd", undefined, displayed),
+  );
+  return container;
+}
+
+function diffSequence(
+  label: string,
+  values: readonly string[],
+): HTMLElement {
+  const container = element("div", "diff-value");
+  container.append(element("dt", undefined, label));
+  const description = element("dd");
+  if (values.length === 0) {
+    description.append(element("span", "diff-empty", "없음"));
+  } else {
+    const list = element("ol", "diff-sequence");
+    for (const value of values) {
+      list.append(element("li", undefined, value));
+    }
+    description.append(list);
+  }
+  container.append(description);
+  return container;
+}
+
+function createBehaviorDiffChange(
+  change: BehaviorDiffChange,
+  index: number,
+): HTMLElement {
+  const item = element("article", "behavior-diff-change");
+  item.dataset.field = change.field;
+  const heading = element("div", "behavior-diff-heading");
+  heading.append(
+    element("span", "behavior-diff-index", String(index + 1).padStart(2, "0")),
+    element("h3", undefined, behaviorFieldLabel(change.field)),
+    element("span", "behavior-diff-kind", change.kind.toUpperCase()),
+  );
+  item.append(heading);
+
+  if (change.kind === "value") {
+    const values = element("dl", "diff-values");
+    const preview = change.field === "visibleText";
+    values.append(
+      diffValue("BASELINE", change.baseline, preview),
+      diffValue("COUNTEREXAMPLE", change.counterexample, preview),
+    );
+    item.append(values);
+
+    if (change.field === "visibleText") {
+      const details = element("details", "diff-text-details");
+      details.append(
+        element("summary", undefined, "전체 정규화 텍스트 보기"),
+      );
+      const fullValues = element("dl", "diff-values full");
+      fullValues.append(
+        diffValue("BASELINE", change.baseline),
+        diffValue("COUNTEREXAMPLE", change.counterexample),
+      );
+      details.append(fullValues);
+      item.append(details);
+    }
+    return item;
+  }
+
+  if (change.kind === "sequence") {
+    const values = element("dl", "diff-values");
+    values.append(
+      diffSequence("BASELINE", change.baseline),
+      diffSequence("COUNTEREXAMPLE", change.counterexample),
+    );
+    item.append(values);
+    return item;
+  }
+
+  const domains = element("ul", "diff-domain-changes");
+  for (const domain of change.added) {
+    const item = element("li", "domain-added");
+    item.append(
+      element("span", "domain-change-marker", "+"),
+      element("code", undefined, domain),
+    );
+    domains.append(item);
+  }
+  for (const domain of change.removed) {
+    const item = element("li", "domain-removed");
+    item.append(
+      element("span", "domain-change-marker", "−"),
+      element("code", undefined, domain),
+    );
+    domains.append(item);
+  }
+  item.append(domains);
+  return item;
+}
+
+function renderBehaviorDiff(investigation: Investigation): void {
+  if (!investigation.behaviorDiff) {
+    const message = investigation.counterexampleExperimentId
+      ? "구조화된 behavior diff를 준비하고 있습니다."
+      : "반례가 발견되면 fingerprint를 구성하는 정규화 필드의 차이가 표시됩니다.";
+    behaviorDiff.replaceChildren(element("p", "quiet", message));
+    return;
+  }
+
+  const { changes } = investigation.behaviorDiff;
+  if (changes.length === 0) {
+    behaviorDiff.replaceChildren(
+      element("p", "quiet", "정규화된 behavior 차이가 없습니다."),
+    );
+    return;
+  }
+
+  const summary = element("div", "behavior-diff-summary");
+  summary.append(
+    element(
+      "span",
+      "behavior-diff-count",
+      `${changes.length} BEHAVIOR SIGNALS CHANGED`,
+    ),
+    element(
+      "p",
+      undefined,
+      "baseline fingerprint와 최초 counterexample을 구성하는 필드만 비교합니다.",
+    ),
+  );
+  const list = element("div", "behavior-diff-list");
+  list.append(
+    ...changes.map((change, index) =>
+      createBehaviorDiffChange(change, index),
+    ),
+  );
+  behaviorDiff.replaceChildren(summary, list);
+}
+
 function screenshotFigure(
   label: string,
   record: ExperimentRecord | undefined,
@@ -341,6 +512,7 @@ function renderInvestigation(investigation: Investigation): void {
   renderTimeline(investigation);
   renderTrigger(investigation);
   renderBehaviors(investigation);
+  renderBehaviorDiff(investigation);
   renderComparison(investigation);
 }
 

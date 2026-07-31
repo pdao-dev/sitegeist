@@ -11,7 +11,10 @@ import {
   type Observation,
   type TimelineEventKind,
 } from "../shared/types.js";
-import { behaviorFingerprint } from "./behavior.js";
+import {
+  behaviorFingerprint,
+  explainBehaviorDiff,
+} from "./behavior.js";
 import { minimizeTrigger, type MinimizationDecision } from "./minimize.js";
 import { BrowserObserver } from "./observer.js";
 import { findCounterexample, type TrialResult } from "./search.js";
@@ -300,6 +303,10 @@ export class InvestigationService {
 
       investigation.counterexampleExperimentId =
         search.counterexample.experimentId;
+      investigation.behaviorDiff = explainBehaviorDiff(
+        baseline.observation,
+        search.counterexample.observation,
+      );
       this.addEvent(
         investigation,
         "counterexample-found",
