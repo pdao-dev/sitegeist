@@ -3,7 +3,13 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist/**", "var/**", "node_modules/**"],
+    ignores: [
+      "dist/**",
+      "var/**",
+      "node_modules/**",
+      "deliverables/**",
+      "presentation/**",
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
