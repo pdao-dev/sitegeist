@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+*.key
+*.log
+coverage
+dist
+node_modules
+scripts
+tests
+var

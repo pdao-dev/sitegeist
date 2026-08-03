@@ -266,6 +266,104 @@ h2 {
   transition: width 450ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+.provenance-panel {
+  padding-block: 64px 8px;
+}
+
+.provenance-panel .section-heading {
+  margin-bottom: 25px;
+}
+
+.provenance-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  border-top: 1px solid var(--line-bright);
+  border-bottom: 1px solid var(--line-bright);
+}
+
+.provenance-step {
+  position: relative;
+  min-width: 0;
+  min-height: 150px;
+  padding: 25px 28px 22px 0;
+}
+
+.provenance-step::after {
+  content: "";
+  position: absolute;
+  inset: auto 28px -1px 0;
+  height: 2px;
+  background: var(--line-bright);
+}
+
+.provenance-step.active::after {
+  background: var(--signal);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.provenance-step.ready::after {
+  background: var(--success);
+}
+
+.provenance-step.failed::after {
+  background: var(--danger);
+}
+
+.provenance-step.disabled {
+  opacity: 0.68;
+}
+
+.provenance-index {
+  display: block;
+  margin-bottom: 22px;
+  color: var(--muted);
+  font: 700 9px/1.2 var(--mono);
+  letter-spacing: 0.14em;
+}
+
+.provenance-step strong {
+  display: block;
+  color: var(--paper);
+  font: 700 clamp(14px, 1.35vw, 19px)/1.25 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.provenance-step.ready strong {
+  color: var(--success);
+}
+
+.provenance-step.failed strong {
+  color: var(--danger);
+}
+
+.provenance-step p {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font: 10px/1.55 var(--mono);
+}
+
+.provenance-arrow {
+  align-self: center;
+  padding: 0 clamp(16px, 3vw, 48px) 10px 0;
+  color: var(--line-bright);
+  font: 18px/1 var(--mono);
+}
+
+.provenance-link {
+  display: inline-block;
+  margin-top: 13px;
+  color: var(--signal);
+  font: 700 9px/1.2 var(--mono);
+  letter-spacing: 0.08em;
+  text-decoration: none;
+}
+
+.provenance-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(310px, 0.72fr);
@@ -528,6 +626,15 @@ h2 {
 
 .decision-log li.counterexample-found {
   color: var(--signal);
+}
+
+.decision-log li.planner-selected,
+.decision-log li.settlement-confirmed {
+  color: var(--success);
+}
+
+.decision-log li.settlement-failed {
+  color: var(--danger);
 }
 
 .decision-log time {
@@ -946,6 +1053,23 @@ h2 {
   .behavior-section {
     padding-top: 18px;
     border-top: 6px solid var(--line-bright);
+  }
+
+  .provenance-flow {
+    grid-template-columns: 1fr;
+  }
+
+  .provenance-step {
+    min-height: 120px;
+    padding-right: 0;
+  }
+
+  .provenance-step::after {
+    right: 0;
+  }
+
+  .provenance-arrow {
+    display: none;
   }
 }
 

@@ -4,9 +4,11 @@ import { type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createSitegeistApp } from "../src/server/app.js";
+import { InvestigationService } from "../src/server/investigation.js";
+import { DEFAULT_REWARD_LAMPORTS } from "../src/server/solana-settlement.js";
 
 describe("full fixture investigation", () => {
   let server: Server;
@@ -63,6 +65,12 @@ describe("full fixture investigation", () => {
     expect(result.experiments).toHaveLength(12);
     expect(result.experiments.length).toBeLessThan(result.totalCombinations);
     expect(result.behaviors).toHaveLength(2);
+    expect(result.planner?.provider).toBe("deterministic");
+    expect(result.settlement).toEqual({
+      status: "disabled",
+      cluster: "devnet",
+      lamports: DEFAULT_REWARD_LAMPORTS,
+    });
     expect(result.behaviorDiff?.changes.map(({ field }) => field)).toEqual([
       "finalUrl",
       "visibleText",
@@ -162,5 +170,49 @@ describe("full fixture investigation", () => {
     expect(
       result.timeline.some(({ kind }) => kind === "investigation-failed"),
     ).toBe(true);
+  });
+
+  it("실제 Gemini 결정이 없으면 활성화된 Solana 전송기도 호출하지 않는다", async () => {
+    const settleReward = vi.fn(async () => ({
+      status: "confirmed" as const,
+      cluster: "devnet" as const,
+      lamports: DEFAULT_REWARD_LAMPORTS,
+      signature: "must-not-be-used",
+    }));
+    const gatedInvestigations = new InvestigationService({
+      artifactDir,
+      development: true,
+      settlementEnabled: true,
+      planInteractions: async (candidates) => ({
+        candidates: [...candidates],
+        metadata: {
+          provider: "deterministic",
+          model: "gemini-3.6-flash",
+          usedFallback: true,
+          fallbackReason: "error",
+          rationale: "Vertex 호출 실패를 가정한 결정적 fallback",
+          rankedCandidateIds: candidates.map(({ id }) => id),
+          error: "synthetic Vertex failure",
+        },
+      }),
+      settleReward,
+    });
+
+    const started = await gatedInvestigations.start(fixtureUrl);
+    const result = await gatedInvestigations.waitForCompletion(started.id);
+
+    expect(result.status).toBe("completed");
+    expect(result.planner?.provider).toBe("deterministic");
+    expect(settleReward).not.toHaveBeenCalled();
+    expect(result.settlement).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("Gemini planner"),
+    });
+    expect(
+      result.timeline.some(({ kind }) => kind === "settlement-failed"),
+    ).toBe(true);
+    expect(
+      result.timeline.some(({ kind }) => kind === "settlement-submitting"),
+    ).toBe(false);
   });
 });

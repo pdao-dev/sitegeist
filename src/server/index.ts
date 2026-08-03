@@ -6,7 +6,8 @@ import { createSitegeistApp } from "./app.js";
 
 const development = process.env.NODE_ENV !== "production";
 const port = Number(process.env.SITEGEIST_PORT ?? process.env.PORT ?? 4173);
-const host = process.env.SITEGEIST_HOST ?? "127.0.0.1";
+const host =
+  process.env.SITEGEIST_HOST ?? (development ? "127.0.0.1" : "0.0.0.0");
 const { app } = createSitegeistApp({ development });
 
 let closeDevelopmentServer: (() => Promise<void>) | undefined;

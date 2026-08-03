@@ -74,6 +74,7 @@ export type ExperimentRecord = {
 
 export type TimelineEventKind =
   | "investigation-started"
+  | "planner-selected"
   | "experiment-selected"
   | "experiment-started"
   | "experiment-completed"
@@ -81,6 +82,9 @@ export type TimelineEventKind =
   | "counterexample-found"
   | "condition-kept"
   | "condition-removed"
+  | "settlement-submitting"
+  | "settlement-confirmed"
+  | "settlement-failed"
   | "limit-reached"
   | "investigation-completed"
   | "investigation-failed";
@@ -108,6 +112,35 @@ export type TriggerCondition = {
   value: BrowserEnvironment[keyof BrowserEnvironment];
 };
 
+export type PlannerDecision = {
+  provider: "gemini" | "deterministic";
+  model?: string;
+  rationale: string;
+  orderedCandidateIds: string[];
+  error?: string;
+};
+
+export type SettlementReceipt = {
+  status: "disabled" | "submitting" | "confirmed" | "failed";
+  cluster: "devnet";
+  lamports: number;
+  payer?: string;
+  recipient?: string;
+  memo?: string;
+  signature?: string;
+  explorerUrl?: string;
+  error?: string;
+};
+
+export type RuntimeInfo =
+  | { provider: "local" }
+  | {
+      provider: "cloud-run";
+      service: string;
+      revision?: string;
+      region?: string;
+    };
+
 export type Investigation = {
   id: string;
   targetUrl: string;
@@ -123,6 +156,9 @@ export type Investigation = {
   counterexampleExperimentId?: string;
   behaviorDiff?: BehaviorDiff;
   minimalTrigger?: TriggerCondition[];
+  planner?: PlannerDecision;
+  settlement?: SettlementReceipt;
+  runtime: RuntimeInfo;
   limitReached: boolean;
   error?: string;
 };

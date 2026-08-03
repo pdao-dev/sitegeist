@@ -10,12 +10,16 @@
     "start": "NODE_ENV=production node dist/server/server/index.js",
     "demo": "tsx scripts/run-demo.ts",
     "smoke:ui": "tsx scripts/ui-smoke.ts",
+    "smoke:deployed": "tsx scripts/deployed-smoke.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
   "dependencies": {
+    "@google/genai": "2.15.0",
+    "@solana/web3.js": "1.98.4",
+    "bs58": "6.0.0",
     "express": "^5.1.0",
     "playwright": "^1.55.0"
   },

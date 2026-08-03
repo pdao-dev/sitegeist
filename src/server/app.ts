@@ -2,14 +2,35 @@ import { resolve } from "node:path";
 
 import express, { type Express } from "express";
 
+import type { RuntimeInfo } from "../shared/types.js";
 import { createFixtureRouter } from "./fixture.js";
+import {
+  createVertexGeminiClient,
+  planCandidateOrder,
+} from "./gemini-planner.js";
 import { InvestigationService } from "./investigation.js";
+import { settleSolanaReward } from "./solana-settlement.js";
 import { UnsafeUrlError } from "./url-safety.js";
 
 export type SitegeistApp = {
   app: Express;
   investigations: InvestigationService;
 };
+
+function runtimeInfo(): RuntimeInfo {
+  const service = process.env.K_SERVICE;
+  if (!service) {
+    return { provider: "local" };
+  }
+  return {
+    provider: "cloud-run",
+    service,
+    ...(process.env.K_REVISION ? { revision: process.env.K_REVISION } : {}),
+    ...(process.env.SITEGEIST_CLOUD_REGION
+      ? { region: process.env.SITEGEIST_CLOUD_REGION }
+      : {}),
+  };
+}
 
 export function createSitegeistApp(options?: {
   artifactDir?: string;
@@ -18,14 +39,39 @@ export function createSitegeistApp(options?: {
   const development =
     options?.development ?? process.env.NODE_ENV !== "production";
   const artifactDir = options?.artifactDir ?? resolve("var/artifacts");
+  const runtime = runtimeInfo();
+  const geminiEnabled = process.env.SITEGEIST_ENABLE_GEMINI === "true";
+  const solanaEnabled = process.env.SITEGEIST_ENABLE_SOLANA === "true";
   const app = express();
   const investigations = new InvestigationService({
     artifactDir,
     development,
     defaultMaxExperiments: 20,
+    runtime,
+    planInteractions: (candidates) =>
+      planCandidateOrder({
+        candidates,
+        enabled: geminiEnabled,
+        ...(process.env.GEMINI_MODEL
+          ? { model: process.env.GEMINI_MODEL }
+          : {}),
+        createClient: async () => {
+          const project = process.env.GOOGLE_CLOUD_PROJECT;
+          if (!project) {
+            throw new Error("GOOGLE_CLOUD_PROJECT가 구성되지 않았습니다.");
+          }
+          return createVertexGeminiClient({
+            project,
+            location: process.env.GOOGLE_CLOUD_LOCATION ?? "global",
+          });
+        },
+      }),
+    settlementEnabled: solanaEnabled,
+    settleReward: (evidence) => settleSolanaReward(evidence),
   });
 
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
   app.use((_request, response, next) => {
     response.set({
       "x-content-type-options": "nosniff",
@@ -42,6 +88,11 @@ export function createSitegeistApp(options?: {
     response.json({
       fixtureUrl: `${request.protocol}://${request.get("host") ?? "localhost"}/fixture`,
       defaultMaxExperiments: 20,
+      runtime,
+      capabilities: {
+        gemini: geminiEnabled,
+        solana: solanaEnabled,
+      },
     });
   });
 

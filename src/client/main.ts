@@ -6,6 +6,7 @@ import type {
   ExperimentRecord,
   Investigation,
   InvestigationStatus,
+  RuntimeInfo,
   TimelineEvent,
 } from "../shared/types.js";
 
@@ -24,6 +25,10 @@ const minimalTrigger = required<HTMLElement>("#minimal-trigger");
 const behaviors = required<HTMLElement>("#behaviors");
 const behaviorDiff = required<HTMLElement>("#behavior-diff");
 const comparison = required<HTMLElement>("#comparison");
+const runtimeBadge = required<HTMLElement>("#runtime-badge");
+const runtimeProof = required<HTMLElement>("#runtime-proof");
+const plannerProof = required<HTMLElement>("#planner-proof");
+const settlementProof = required<HTMLElement>("#settlement-proof");
 
 let activeInvestigation: Investigation | undefined;
 let pollingGeneration = 0;
@@ -158,6 +163,161 @@ function createExperiment(record: ExperimentRecord, isNew: boolean): HTMLElement
   return item;
 }
 
+function shortAddress(value: string): string {
+  return value.length > 18
+    ? `${value.slice(0, 7)}…${value.slice(-7)}`
+    : value;
+}
+
+function renderProof(options: {
+  container: HTMLElement;
+  index: string;
+  title: string;
+  detail: string;
+  state: "waiting" | "active" | "ready" | "failed" | "disabled";
+  provider?: string;
+  link?: { href: string; label: string };
+}): void {
+  options.container.className = `provenance-step ${options.state}`;
+  options.container.dataset.provider = options.provider ?? "";
+  const index = element("span", "provenance-index", options.index);
+  const title = element("strong", undefined, options.title);
+  const detail = element("p", undefined, options.detail);
+  const children: HTMLElement[] = [index, title, detail];
+  if (options.link) {
+    const link = element("a", "provenance-link", options.link.label);
+    link.href = options.link.href;
+    link.target = "_blank";
+    link.rel = "noreferrer noopener";
+    children.push(link);
+  }
+  options.container.replaceChildren(...children);
+}
+
+function renderRuntime(runtime: RuntimeInfo): void {
+  if (runtime.provider === "cloud-run") {
+    runtimeBadge.textContent = `CLOUD RUN / ${runtime.revision ?? "READY"}`;
+    renderProof({
+      container: runtimeProof,
+      index: "01 / HOST",
+      title: "GOOGLE CLOUD RUN",
+      detail: [runtime.service, runtime.region, runtime.revision]
+        .filter(Boolean)
+        .join(" · "),
+      state: "ready",
+      provider: "cloud-run",
+    });
+    return;
+  }
+
+  runtimeBadge.textContent = "LOCAL WITNESS / READY";
+  renderProof({
+    container: runtimeProof,
+    index: "01 / HOST",
+    title: "LOCAL NODE",
+    detail: "Playwright Chromium witness",
+    state: "ready",
+    provider: "local",
+  });
+}
+
+function renderProvenance(investigation: Investigation): void {
+  renderRuntime(investigation.runtime);
+
+  if (!investigation.planner) {
+    renderProof({
+      container: plannerProof,
+      index: "02 / PLAN",
+      title: "GEMINI PLANNER",
+      detail:
+        investigation.status === "running"
+          ? "단일 변수 관측 후 조합 후보를 정렬합니다."
+          : "조사 시작 대기",
+      state: investigation.status === "running" ? "active" : "waiting",
+    });
+  } else if (investigation.planner.provider === "gemini") {
+    renderProof({
+      container: plannerProof,
+      index: "02 / PLAN",
+      title: `VERTEX AI / ${investigation.planner.model ?? "GEMINI"}`,
+      detail: investigation.planner.rationale,
+      state: "ready",
+      provider: "gemini",
+    });
+  } else {
+    renderProof({
+      container: plannerProof,
+      index: "02 / PLAN",
+      title: "DETERMINISTIC FALLBACK",
+      detail: investigation.planner.error
+        ? `${investigation.planner.rationale} · ${investigation.planner.error}`
+        : investigation.planner.rationale,
+      state: investigation.planner.error ? "failed" : "disabled",
+      provider: "deterministic",
+    });
+  }
+
+  const receipt = investigation.settlement;
+  settlementProof.dataset.status = receipt?.status ?? "waiting";
+  if (!receipt) {
+    renderProof({
+      container: settlementProof,
+      index: "03 / SETTLE",
+      title: "SOLANA DEVNET",
+      detail: "minimal trigger 확정 후 보상을 전송합니다.",
+      state: investigation.minimalTrigger ? "active" : "waiting",
+    });
+  } else if (receipt.status === "confirmed") {
+    const route =
+      receipt.payer && receipt.recipient
+        ? `${shortAddress(receipt.payer)} → ${shortAddress(receipt.recipient)}`
+        : "payer → recipient";
+    renderProof({
+      container: settlementProof,
+      index: "03 / SETTLE · CONFIRMED",
+      title: `${receipt.lamports.toLocaleString("en-US")} LAMPORTS`,
+      detail: `${route} · DEVNET`,
+      state: "ready",
+      provider: "solana",
+      ...(receipt.explorerUrl && receipt.signature
+        ? {
+            link: {
+              href: receipt.explorerUrl,
+              label: `TX ${shortAddress(receipt.signature)} ↗`,
+            },
+          }
+        : {}),
+    });
+  } else if (receipt.status === "failed") {
+    renderProof({
+      container: settlementProof,
+      index: "03 / SETTLE · FAILED",
+      title: "SOLANA DEVNET",
+      detail: receipt.error ?? "보상 전송에 실패했습니다.",
+      state: "failed",
+      provider: "solana",
+    });
+  } else if (receipt.status === "submitting") {
+    renderProof({
+      container: settlementProof,
+      index: "03 / SETTLE · PENDING",
+      title: "SOLANA DEVNET",
+      detail: `${receipt.lamports.toLocaleString("en-US")} lamports 확인 중`,
+      state: "active",
+      provider: "solana",
+    });
+  } else {
+    renderProof({
+      container: settlementProof,
+      index: "03 / SETTLE",
+      title: "SOLANA DISABLED",
+      detail: "로컬 조사에서는 네트워크 보상을 전송하지 않습니다.",
+      state: "disabled",
+      provider: "solana",
+    });
+  }
+}
+
 function renderTimeline(investigation: Investigation): void {
   const nextKnownIds = new Set(investigation.experiments.map(({ id }) => id));
   const nodes = investigation.experiments.map((record) =>
@@ -167,9 +327,13 @@ function renderTimeline(investigation: Investigation): void {
   renderedExperimentIds = nextKnownIds;
 
   const meaningfulKinds = new Set<TimelineEvent["kind"]>([
+    "planner-selected",
     "counterexample-found",
     "condition-kept",
     "condition-removed",
+    "settlement-submitting",
+    "settlement-confirmed",
+    "settlement-failed",
     "limit-reached",
     "investigation-completed",
     "investigation-failed",
@@ -514,6 +678,7 @@ function renderInvestigation(investigation: Investigation): void {
   renderBehaviors(investigation);
   renderBehaviorDiff(investigation);
   renderComparison(investigation);
+  renderProvenance(investigation);
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
@@ -578,10 +743,14 @@ form.addEventListener("submit", (event) => {
 void (async () => {
   try {
     const response = await fetch("/api/config");
-    const config = await parseResponse<{ fixtureUrl: string }>(response);
+    const config = await parseResponse<{
+      fixtureUrl: string;
+      runtime: RuntimeInfo;
+    }>(response);
     if (!urlInput.value) {
       urlInput.value = config.fixtureUrl;
     }
+    renderRuntime(config.runtime);
   } catch {
     urlInput.value = `${window.location.origin}/fixture`;
   }

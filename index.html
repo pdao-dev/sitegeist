@@ -18,7 +18,7 @@
         </a>
         <div class="topbar-meta">
           <span>COUNTEREXAMPLE WORKBENCH</span>
-          <span class="system-ready">LOCAL WITNESS / READY</span>
+          <span id="runtime-badge" class="system-ready">LOCAL WITNESS / READY</span>
         </div>
       </header>
 
@@ -65,6 +65,35 @@
           </div>
           <div class="progress-track" aria-hidden="true">
             <span id="progress-value"></span>
+          </div>
+        </section>
+
+        <section class="provenance-panel" aria-labelledby="provenance-title">
+          <div class="section-heading">
+            <div>
+              <p class="kicker">EXECUTION PROVENANCE</p>
+              <h2 id="provenance-title">증거가 만들어진 경로</h2>
+            </div>
+            <p>호스팅, 후보 선택, 보상 전송의 실제 실행 상태를 그대로 표시합니다.</p>
+          </div>
+          <div class="provenance-flow">
+            <article id="runtime-proof" class="provenance-step ready">
+              <span class="provenance-index">01 / HOST</span>
+              <strong>LOCAL NODE</strong>
+              <p>런타임 확인 중</p>
+            </article>
+            <span class="provenance-arrow" aria-hidden="true">→</span>
+            <article id="planner-proof" class="provenance-step waiting">
+              <span class="provenance-index">02 / PLAN</span>
+              <strong>GEMINI PLANNER</strong>
+              <p>단일 변수 관측 후 호출</p>
+            </article>
+            <span class="provenance-arrow" aria-hidden="true">→</span>
+            <article id="settlement-proof" class="provenance-step waiting">
+              <span class="provenance-index">03 / SETTLE</span>
+              <strong>SOLANA DEVNET</strong>
+              <p>minimal trigger 확정 후 전송</p>
+            </article>
           </div>
         </section>
 

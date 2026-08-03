@@ -9,6 +9,9 @@ import {
   type ExperimentRecord,
   type Investigation,
   type Observation,
+  type PlannerDecision,
+  type RuntimeInfo,
+  type SettlementReceipt,
   type TimelineEventKind,
 } from "../shared/types.js";
 import {
@@ -17,13 +20,34 @@ import {
 } from "./behavior.js";
 import { minimizeTrigger, type MinimizationDecision } from "./minimize.js";
 import { BrowserObserver } from "./observer.js";
-import { findCounterexample, type TrialResult } from "./search.js";
+import {
+  findCounterexample,
+  type SearchCandidate,
+  type TrialResult,
+} from "./search.js";
+import type {
+  CandidatePlan,
+  PlannerCandidate,
+} from "./gemini-planner.js";
+import {
+  DEFAULT_REWARD_LAMPORTS,
+  type SolanaSettlementEvidence,
+  type SolanaSettlementReceipt,
+} from "./solana-settlement.js";
 import { assertSafeUrl } from "./url-safety.js";
 
 type InvestigationServiceOptions = {
   artifactDir: string;
   development: boolean;
   defaultMaxExperiments?: number;
+  runtime?: RuntimeInfo;
+  planInteractions?: (
+    candidates: readonly PlannerCandidate[],
+  ) => Promise<CandidatePlan>;
+  settlementEnabled?: boolean;
+  settleReward?: (
+    evidence: SolanaSettlementEvidence,
+  ) => Promise<SolanaSettlementReceipt>;
 };
 
 function isoNow(): string {
@@ -74,6 +98,7 @@ export class InvestigationService {
       experiments: [],
       timeline: [],
       behaviors: [],
+      runtime: this.options.runtime ?? { provider: "local" },
       limitReached: false,
     };
     this.investigations.set(investigation.id, investigation);
@@ -148,6 +173,127 @@ export class InvestigationService {
       decision.reason,
       decision.experimentId,
     );
+  }
+
+  private async planInteractionCandidates(
+    investigation: Investigation,
+    candidates: readonly SearchCandidate[],
+  ): Promise<readonly SearchCandidate[]> {
+    if (!this.options.planInteractions) {
+      const metadata: PlannerDecision = {
+        provider: "deterministic",
+        rationale: "Gemini planner가 비활성화되어 결정적 후보 순서를 사용합니다.",
+        orderedCandidateIds: candidates.map(({ id }) => id),
+      };
+      investigation.planner = metadata;
+      this.addEvent(
+        investigation,
+        "planner-selected",
+        metadata.rationale,
+      );
+      return candidates;
+    }
+
+    const plan = await this.options.planInteractions(candidates);
+    const metadata: PlannerDecision = {
+      provider: plan.metadata.provider,
+      ...(plan.metadata.provider === "gemini"
+        ? { model: plan.metadata.model }
+        : {}),
+      rationale: plan.metadata.rationale,
+      orderedCandidateIds: plan.metadata.rankedCandidateIds,
+      ...(plan.metadata.error ? { error: plan.metadata.error } : {}),
+    };
+    investigation.planner = metadata;
+    this.addEvent(
+      investigation,
+      "planner-selected",
+      metadata.provider === "gemini"
+        ? `Vertex AI ${metadata.model ?? "Gemini"}가 조합 후보 ${plan.candidates.length}개의 순서를 결정 · ${metadata.rationale}`
+        : `${metadata.rationale}${metadata.error ? ` · ${metadata.error}` : ""}`,
+    );
+
+    return plan.candidates.map((candidate, index) => ({
+      ...candidate,
+      changedKeys:
+        candidates.find(({ id }) => id === candidate.id)?.changedKeys ?? [],
+      reason: `${candidate.reason} · ${
+        metadata.provider === "gemini" ? "Gemini" : "결정적"
+      } 우선순위 ${index + 1}`,
+    }));
+  }
+
+  private async settle(
+    investigation: Investigation,
+    evidence: SolanaSettlementEvidence,
+  ): Promise<void> {
+    if (!this.options.settlementEnabled) {
+      investigation.settlement = {
+        status: "disabled",
+        cluster: "devnet",
+        lamports: DEFAULT_REWARD_LAMPORTS,
+      };
+      return;
+    }
+
+    if (investigation.planner?.provider !== "gemini") {
+      const error =
+        "실제 Gemini planner 결정이 확인되지 않아 Solana 보상을 전송하지 않습니다.";
+      investigation.settlement = {
+        status: "failed",
+        cluster: "devnet",
+        lamports: DEFAULT_REWARD_LAMPORTS,
+        error,
+      };
+      this.addEvent(
+        investigation,
+        "settlement-failed",
+        error,
+      );
+      return;
+    }
+
+    if (!this.options.settleReward) {
+      const error = "Solana 보상 전송기가 구성되지 않았습니다.";
+      investigation.settlement = {
+        status: "failed",
+        cluster: "devnet",
+        lamports: DEFAULT_REWARD_LAMPORTS,
+        error,
+      };
+      this.addEvent(investigation, "settlement-failed", error);
+      return;
+    }
+
+    investigation.settlement = {
+      status: "submitting",
+      cluster: "devnet",
+      lamports: DEFAULT_REWARD_LAMPORTS,
+      ...(process.env.SOLANA_REWARD_RECIPIENT
+        ? { recipient: process.env.SOLANA_REWARD_RECIPIENT }
+        : {}),
+    };
+    this.addEvent(
+      investigation,
+      "settlement-submitting",
+      "최소 trigger 증거를 memo에 담아 Solana Devnet 보상을 전송",
+    );
+
+    const receipt = await this.options.settleReward(evidence);
+    investigation.settlement = receipt as SettlementReceipt;
+    if (receipt.status === "confirmed") {
+      this.addEvent(
+        investigation,
+        "settlement-confirmed",
+        `Solana Devnet 보상 ${receipt.lamports.toLocaleString("en-US")} lamports 확정 · ${receipt.signature ?? "signature 없음"}`,
+      );
+    } else if (receipt.status === "failed") {
+      this.addEvent(
+        investigation,
+        "settlement-failed",
+        `Solana Devnet 보상 전송 실패 · ${receipt.error ?? "알 수 없는 오류"}`,
+      );
+    }
   }
 
   private async run(investigation: Investigation): Promise<void> {
@@ -280,6 +426,8 @@ export class InvestigationService {
         maxExperiments: investigation.maxExperiments,
         experimentsAlreadyRun: investigation.experiments.length,
         run: (environment, reason) => execute("search", environment, reason),
+        planInteractions: (candidates) =>
+          this.planInteractionCandidates(investigation, candidates),
       });
 
       if (!search.counterexample) {
@@ -327,6 +475,11 @@ export class InvestigationService {
 
       if (minimization.complete) {
         investigation.minimalTrigger = minimization.trigger;
+        await this.settle(investigation, {
+          investigationId: investigation.id,
+          counterexampleFingerprint: search.counterexample.fingerprint,
+          minimalTrigger: minimization.trigger,
+        });
       } else {
         investigation.limitReached = true;
         this.addEvent(

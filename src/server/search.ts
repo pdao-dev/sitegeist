@@ -11,6 +11,7 @@ export type TrialResult = {
 };
 
 export type SearchCandidate = {
+  id: string;
   environment: BrowserEnvironment;
   changedKeys: readonly (keyof BrowserEnvironment)[];
   reason: string;
@@ -110,12 +111,23 @@ export function generateSearchCandidates(
     seen.add(signature);
     return [
       {
+        id: `flip-${changedKeys.join("-")}`,
         environment,
         changedKeys,
         reason: candidateReason(changedKeys),
       },
     ];
   });
+}
+
+export function generateBoundedInteractionCandidates(
+  baseline: BrowserEnvironment,
+): SearchCandidate[] {
+  return generateSearchCandidates(baseline).filter(
+    ({ changedKeys }) =>
+      changedKeys.length === ENVIRONMENT_KEYS.length ||
+      changedKeys.length === ENVIRONMENT_KEYS.length - 1,
+  );
 }
 
 export async function findCounterexample(options: {
@@ -127,10 +139,46 @@ export async function findCounterexample(options: {
     environment: BrowserEnvironment,
     reason: string,
   ) => Promise<TrialResult>;
+  planInteractions?: (
+    candidates: readonly SearchCandidate[],
+  ) => Promise<readonly SearchCandidate[]>;
 }): Promise<SearchResult> {
   let experimentsRun = options.experimentsAlreadyRun ?? 0;
+  const allCandidates = generateSearchCandidates(options.baseline);
+  const singleVariableCandidates = allCandidates.filter(
+    ({ changedKeys }) => changedKeys.length === 1,
+  );
 
-  for (const candidate of generateSearchCandidates(options.baseline)) {
+  for (const candidate of singleVariableCandidates) {
+    if (experimentsRun >= options.maxExperiments) {
+      return { experimentsRun, limitReached: true };
+    }
+
+    const result = await options.run(candidate.environment, candidate.reason);
+    experimentsRun += 1;
+    if (
+      !result.observation.error &&
+      result.fingerprint !== options.baselineFingerprint
+    ) {
+      return {
+        counterexample: result,
+        experimentsRun,
+        limitReached: false,
+      };
+    }
+  }
+
+  if (experimentsRun >= options.maxExperiments) {
+    return { experimentsRun, limitReached: true };
+  }
+
+  const interactionCandidates = options.planInteractions
+    ? await options.planInteractions(
+        generateBoundedInteractionCandidates(options.baseline),
+      )
+    : allCandidates.filter(({ changedKeys }) => changedKeys.length > 1);
+
+  for (const candidate of interactionCandidates) {
     if (experimentsRun >= options.maxExperiments) {
       return { experimentsRun, limitReached: true };
     }
