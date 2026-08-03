@@ -7,9 +7,63 @@ const browser = await chromium.launch({ headless: true });
 
 try {
   const page = await browser.newPage({
-    viewport: { width: 1440, height: 1_100 },
+    viewport: { width: 1280, height: 1_100 },
   });
   await page.goto(appUrl, { waitUntil: "networkidle" });
+
+  const initialLayout = await page.evaluate(() => {
+    const heading = document.querySelector("#command-title");
+    const form = document.querySelector("#investigation-form");
+    if (!(heading instanceof HTMLElement) || !(form instanceof HTMLElement)) {
+      throw new Error("조사 폼 레이아웃을 찾을 수 없습니다.");
+    }
+
+    const characters: { value: string; top: number }[] = [];
+    for (const node of heading.childNodes) {
+      if (node.nodeType !== Node.TEXT_NODE) {
+        continue;
+      }
+      const value = node.textContent ?? "";
+      for (let index = 0; index < value.length; index += 1) {
+        if (value[index] === " ") {
+          continue;
+        }
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        characters.push({
+          value: value[index] ?? "",
+          top: Math.round(range.getBoundingClientRect().top),
+        });
+      }
+    }
+
+    const lineTops = [...new Set(characters.map(({ top }) => top))];
+    const lines = lineTops.map((top) =>
+      characters
+        .filter((character) => character.top === top)
+        .map((character) => character.value)
+        .join(""),
+    );
+    const formBounds = form.getBoundingClientRect();
+
+    return {
+      lines,
+      formRight: Math.ceil(formBounds.right),
+      viewportWidth: window.innerWidth,
+      pageWidth: document.documentElement.scrollWidth,
+    };
+  });
+
+  if (
+    initialLayout.lines.join("|") !==
+      "행동이달라지는|최소환경을찾습니다." ||
+    initialLayout.formRight > initialLayout.viewportWidth ||
+    initialLayout.pageWidth > initialLayout.viewportWidth
+  ) {
+    throw new Error(`예상하지 못한 초기 레이아웃: ${JSON.stringify(initialLayout)}`);
+  }
+
   await page.locator("#start-button").click();
   await page.waitForFunction(
     () =>
